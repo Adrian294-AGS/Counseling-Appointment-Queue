@@ -49,3 +49,7 @@ app.*.map.json
 
 # Brud Code workspace history
 .brud/
+
+backend/.env
+backend/node_modules/
+backend/package-lock.json
