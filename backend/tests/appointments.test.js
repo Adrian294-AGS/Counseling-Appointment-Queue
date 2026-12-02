@@ -9,6 +9,7 @@ describe('Appointments API', () => {
 
   beforeAll(async () => {
     await db.execute('DELETE FROM users WHERE username IN (?, ?)', ['teststudent2', 'teststaff']);
+    await db.execute('DELETE FROM users WHERE student_id = ?', ['S-22222']);
     
     const studentHash = await hashPassword('password123');
     await db.execute(
@@ -35,6 +36,7 @@ describe('Appointments API', () => {
 
   afterAll(async () => {
     await db.execute('DELETE FROM users WHERE username IN (?, ?)', ['teststudent2', 'teststaff']);
+    await db.execute('DELETE FROM users WHERE student_id = ?', ['S-22222']);
     await db.execute('DELETE FROM appointments WHERE student_id = ?', ['S-22222']);
     await db.end();
   });

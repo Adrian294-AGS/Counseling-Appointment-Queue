@@ -1,30 +1,48 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:sample_app/core/api/api_client.dart';
+import 'package:sample_app/features/auth/auth_notifier.dart';
 import 'package:sample_app/main.dart';
 
+class _TestAuthNotifier extends AuthNotifier {
+  _TestAuthNotifier() : super(ApiClient());
+
+  void signInAsStudent() {
+    state = const AuthState(isLoggedIn: true, role: 'student');
+  }
+}
+
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
+  testWidgets('App loads login screen smoke test', (WidgetTester tester) async {
     // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+    await tester.pumpWidget(const ProviderScope(child: MyApp()));
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    // Verify that the login screen is displayed.
+    expect(find.text('Welcome Back'), findsOneWidget);
+    expect(
+      find.text('Sign in to request counseling appointments'),
+      findsOneWidget,
+    );
+  });
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
+  testWidgets('Redirects to the role dashboard after authentication', (
+    WidgetTester tester,
+  ) async {
+    final authNotifier = _TestAuthNotifier();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [authNotifierProvider.overrideWith((ref) => authNotifier)],
+        child: const MyApp(),
+      ),
+    );
+
+    expect(find.text('Welcome Back'), findsOneWidget);
+
+    authNotifier.signInAsStudent();
+    await tester.pump();
     await tester.pump();
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    expect(find.text('My Appointments'), findsOneWidget);
   });
 }
