@@ -1,0 +1,718 @@
+openapi: 3.0.3
+info:
+  title: Counseling Appointment Queue API
+  version: 1.0.0
+  description: >
+    API contract for the controlled-data Counseling Appointment Queue prototype.
+    Counseling notes and real student records must not be used in demonstrations.
+servers:
+  - url: http://localhost:3000
+    description: Local development only; use HTTPS in a deployed environment.
+tags:
+  - name: System
+  - name: Authentication
+  - name: Appointments
+  - name: Analytics
+  - name: Administration
+  - name: Audit
+paths:
+  /health:
+    get:
+      tags: [System]
+      summary: Check API process health
+      security: []
+      responses:
+        '200':
+          description: API process is responding
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, timestamp]
+                properties:
+                  status:
+                    type: string
+                    enum: [ok]
+                  timestamp:
+                    type: string
+                    format: date-time
+  /api/auth/register:
+    post:
+      tags: [Authentication]
+      summary: Register a student account
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password, studentId]
+              properties:
+                username:
+                  type: string
+                  minLength: 3
+                  maxLength: 50
+                password:
+                  type: string
+                  minLength: 8
+                  maxLength: 72
+                  format: password
+                studentId:
+                  type: string
+                  pattern: '^S-\d{5}$'
+      responses:
+        '201':
+          description: Student account created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, username, role, studentId]
+                properties:
+                  id:
+                    type: integer
+                  username:
+                    type: string
+                  role:
+                    type: string
+                    enum: [student]
+                  studentId:
+                    type: string
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+  /api/auth/login:
+    post:
+      tags: [Authentication]
+      summary: Sign in and receive a bearer token
+      description: Login is rate limited to five attempts per IP per 15 minutes.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username:
+                  type: string
+                  minLength: 3
+                  maxLength: 50
+                password:
+                  type: string
+                  minLength: 6
+                  format: password
+      responses:
+        '200':
+          description: Credentials accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, user]
+                properties:
+                  token:
+                    type: string
+                  user:
+                    $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '423':
+          description: Account temporarily locked
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '429':
+          description: Login rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /api/auth/me:
+    get:
+      tags: [Authentication]
+      summary: Return the current authenticated user
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Current user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+  /api/auth/accounts/staff:
+    post:
+      tags: [Authentication]
+      summary: Create an intake staff account
+      description: Requires an authenticated counselor or administrator.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewAccount'
+      responses:
+        '201':
+          description: Intake staff account created
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+  /api/auth/accounts/counselors:
+    post:
+      tags: [Authentication]
+      summary: Create a counselor account
+      description: Requires an authenticated administrator.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/NewAccount'
+                - type: object
+                  required: [counselingField]
+                  properties:
+                    counselingField:
+                      $ref: '#/components/schemas/CounselingField'
+      responses:
+        '201':
+          description: Counselor account created
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+  /api/appointments:
+    get:
+      tags: [Appointments]
+      summary: List appointments visible to the authenticated user
+      description: Students receive only their own appointments; other authenticated roles receive the queue.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: status
+          schema:
+            $ref: '#/components/schemas/AppointmentStatus'
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 50
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            default: 0
+      responses:
+        '200':
+          description: Visible appointments
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Appointment'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+    post:
+      tags: [Appointments]
+      summary: Submit an appointment request
+      description: Requires a student token. Student identity is taken from the verified token, not the request body.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reasonCategory, requestedTime]
+              properties:
+                reasonCategory:
+                  $ref: '#/components/schemas/CounselingField'
+                requestedTime:
+                  type: string
+                  format: date-time
+      responses:
+        '201':
+          description: Appointment request created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Appointment'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /api/appointments/manual-review:
+    get:
+      tags: [Appointments]
+      summary: List appointments routed for manual review
+      description: Requires intake staff or counselor role.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Manual review queue
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Appointment'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /api/appointments/my-assignments:
+    get:
+      tags: [Appointments]
+      summary: List appointments assigned to the current counselor
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Counselor assignments
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Appointment'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /api/appointments/{id}:
+    parameters:
+      - $ref: '#/components/parameters/AppointmentId'
+    get:
+      tags: [Appointments]
+      summary: Get an appointment
+      description: Students may retrieve only their own appointment; unauthorized ownership is concealed as not found.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Appointment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Appointment'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+    patch:
+      tags: [Appointments]
+      summary: Transition appointment status
+      description: Requires intake staff or counselor; transitions are validated by the server.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  $ref: '#/components/schemas/AppointmentStatus'
+      responses:
+        '200':
+          description: Updated appointment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Appointment'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+  /api/appointments/{id}/assign:
+    parameters:
+      - $ref: '#/components/parameters/AppointmentId'
+    post:
+      tags: [Appointments]
+      summary: Assign a counselor and confirm an appointment
+      description: Requires intake staff role.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [counselorId]
+              properties:
+                counselorId:
+                  type: integer
+      responses:
+        '200':
+          description: Assigned appointment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Appointment'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+  /api/appointments/{id}/reschedule:
+    parameters:
+      - $ref: '#/components/parameters/AppointmentId'
+    post:
+      tags: [Appointments]
+      summary: Reschedule an appointment
+      description: Requires intake staff or counselor role.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [requestedTime]
+              properties:
+                requestedTime:
+                  type: string
+                  format: date-time
+      responses:
+        '200':
+          description: Rescheduled appointment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Appointment'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+  /api/appointments/{id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/AppointmentId'
+    post:
+      tags: [Appointments]
+      summary: Cancel an appointment
+      description: Student, intake staff, or counselor; students may cancel only their own requests.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Cancelled appointment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Appointment'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+  /api/appointments/{id}/resolve:
+    parameters:
+      - $ref: '#/components/parameters/AppointmentId'
+    post:
+      tags: [Appointments]
+      summary: Resolve an assigned appointment
+      description: Requires the assigned counselor. Optional notes are subject to restricted access and data minimization.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                notes:
+                  type: string
+      responses:
+        '200':
+          description: Resolved appointment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Appointment'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+  /api/analytics/summary:
+    get:
+      tags: [Analytics]
+      summary: Summarize appointment counts
+      description: Requires intake staff, counselor, or administrator role.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Counts grouped by status, category, and recent day
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  totalAppointments:
+                    type: integer
+                  byStatus:
+                    type: array
+                    items:
+                      type: object
+                  byCategory:
+                    type: array
+                    items:
+                      type: object
+                  recentActivity:
+                    type: array
+                    items:
+                      type: object
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /api/audit:
+    get:
+      tags: [Audit]
+      summary: List recent audit events
+      description: Requires intake staff, counselor, or administrator role; returns at most 100 records.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Recent audit events
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: integer
+                    username:
+                      type: string
+                      nullable: true
+                    action:
+                      type: string
+                    resource_type:
+                      type: string
+                    resource_id:
+                      type: integer
+                    details:
+                      type: object
+                    created_at:
+                      type: string
+                      format: date-time
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+  /api/admin/overview:
+    get:
+      tags: [Administration]
+      summary: Retrieve administrator overview
+      description: Requires administrator role.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Appointment, team, and recent audit summary
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  appointments:
+                    type: object
+                  users:
+                    type: array
+                    items:
+                      type: object
+                  team:
+                    type: array
+                    items:
+                      type: object
+                  recentAppointments:
+                    type: array
+                    items:
+                      type: object
+                  recentAudit:
+                    type: array
+                    items:
+                      type: object
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    AppointmentId:
+      in: path
+      name: id
+      required: true
+      schema:
+        type: integer
+  responses:
+    ValidationError:
+      description: Invalid request data
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    UnauthorizedError:
+      description: Authentication is missing, invalid, expired, or inactive
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    ForbiddenError:
+      description: Authenticated user lacks the required role
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    NotFoundError:
+      description: Resource not found or not visible to the current user
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    ConflictError:
+      description: Account identifier conflicts with an existing record
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+  schemas:
+    User:
+      type: object
+      properties:
+        id:
+          type: integer
+        username:
+          type: string
+        role:
+          type: string
+          enum: [student, counselor, intake_staff, admin]
+        studentId:
+          type: string
+          nullable: true
+        counselingField:
+          $ref: '#/components/schemas/CounselingField'
+    NewAccount:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          minLength: 3
+          maxLength: 50
+        password:
+          type: string
+          minLength: 8
+          maxLength: 72
+          format: password
+    CounselingField:
+      type: string
+      enum: [Academic, Personal, Career]
+    AppointmentStatus:
+      type: string
+      enum:
+        - pending
+        - confirmed
+        - rescheduled
+        - cancelled
+        - resolved
+        - transient_failure
+        - permanent_failure_manual_review
+    Appointment:
+      type: object
+      properties:
+        id:
+          type: integer
+        student_id:
+          type: string
+        reason_category:
+          $ref: '#/components/schemas/CounselingField'
+        requested_time:
+          type: string
+          format: date-time
+        status:
+          $ref: '#/components/schemas/AppointmentStatus'
+        retry_count:
+          type: integer
+        counselor_id:
+          type: integer
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    ApiError:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            correlation_id:
+              type: string
+            fields:
+              type: object
+              additionalProperties:
+                type: array
+                items:
+                  type: string
