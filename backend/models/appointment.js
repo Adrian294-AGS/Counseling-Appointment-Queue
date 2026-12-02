@@ -72,6 +72,40 @@ const AppointmentModel = {
       [userId, action, resourceType, resourceId, JSON.stringify(details)]
     );
   },
+
+  // Phase 2: State machine transition with audit logging
+  async transitionState(id, newStatus, userId, details = {}) {
+    const validTransitions = {
+      pending: ['confirmed', 'rescheduled', 'cancelled', 'permanent_failure_manual_review'],
+      confirmed: ['rescheduled', 'cancelled', 'resolved'],
+      rescheduled: ['confirmed', 'cancelled', 'resolved'],
+      cancelled: [], // Terminal state
+      resolved: [], // Terminal state
+      transient_failure: ['pending', 'permanent_failure_manual_review', 'cancelled'],
+      permanent_failure_manual_review: ['confirmed', 'cancelled'],
+    };
+
+    const appointment = await this.findById(id);
+    if (!appointment) {
+      throw new Error('Appointment not found');
+    }
+
+    const currentStatus = appointment.status;
+    if (!validTransitions[currentStatus]?.includes(newStatus)) {
+      throw new Error(`Invalid state transition from ${currentStatus} to ${newStatus}`);
+    }
+
+    await this.update(id, { status: newStatus, ...details });
+    await this.recordAudit({
+      userId,
+      action: `STATE_TRANSITION_${newStatus.toUpperCase()}`,
+      resourceType: 'appointment',
+      resourceId: id,
+      details: { from: currentStatus, to: newStatus, ...details },
+    });
+
+    return this.findById(id);
+  },
 };
 
 module.exports = AppointmentModel;
